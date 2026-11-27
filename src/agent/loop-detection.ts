@@ -17,8 +17,7 @@ export type DetectionResult =
 // 配置
 const HISTORY_WINDOW_SIZE = 30  // 滑动窗口大小
 const WARNING_THRESHOLD = 5  // 警告阈值, 超过就向大模型注入提示警告
-const CRITICAL_THRESHOLD = 8  // 严重阈值, 超过就停止工具的调用
-const BREAKER_THRESHOLD = 10  // 熔断阈值，超过就直接停止循环
+const CRITICAL_THRESHOLD = 8  // 严重阈值, 超过就停止工具的调用（无进展检测与重复次数检测共用）
 
 // 指纹计算
 function stableStringify(value: unknown): string {
@@ -114,7 +113,9 @@ export function detect(toolName: string, params: unknown): DetectionResult {
   const argsHash = hashToolCall(toolName, params);
   const noProgress = getNoProgressStreak(toolName, argsHash);
 
-  if (noProgress >= BREAKER_THRESHOLD) {
+  // 无进展（同参数且同结果）是比 generic_repeat 更强的死循环证据，与 critical 同阈值即可抢先触发；
+  // 原来的 10 不可达：streak ⊆ recentCount，generic_repeat 的 8 永远先到
+  if (noProgress >= CRITICAL_THRESHOLD) {
     return {
       stuck: true, level: 'critical', detector: 'global_circuit_breaker', count: noProgress,
       message: `[熔断] ${toolName} 已重复 ${noProgress} 次且无进展，强制停止`
