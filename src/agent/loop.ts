@@ -1,9 +1,11 @@
 import { streamText, type ModelMessage } from 'ai'
 import { detect, resetHistory, recordResult, recordCall } from './loop-detection'
+import { isRetryAble, calculateDelay, sleep } from './retry'
 
 const MAX_STEPS = 10   // 最大循环次数
+const MAX_RETRIES = 3   // 最大重试次数
 
-export interface BudgetState  {
+export interface BudgetState {
   used: number
   limit: number
 }
@@ -22,49 +24,69 @@ export async function agentLoop(
   while (step < MAX_STEPS) {
     step++
     console.log(`\n --- Step ${step} ---`)
-    const result = streamText({
-      model,
-      system,
-      tools,
-      messages,
-      maxRetries: 0,   // 不重试
-      onError: () => {}
-      // 不配置 stopWhen, 就只会跑一次
-    })
+
 
     let hasToolCall = false    // 当前这轮有没有工具调用
     let fullText = ''          // 当前这轮模型的输出文本
     let shouldBreak = false    // 是否需要熔断
-    const pendingWarnings: string[] = []  // 暂存警告消息，流结束后再注入，保证时序正确
+    let stepResponse: Awaited<ReturnType<typeof streamText>['response']>
+    let pendingWarnings: string[] = []  // 暂存警告消息，流结束后再注入，保证时序正确
 
-    for await (const part of result.fullStream) {
-      // fullStream 是ai库生成的实时消费流：里面装的是模型的输出，并且当工具调用完毕后ai库会自动的将结果推入这个流，streamText 那边边推，这边边收，不是遍历已完成的结果
-      // console.log(part)
-      switch (part.type) {
-        case 'text-delta':
-          process.stdout.write(part.text)
-          fullText += part.text
-          break;
-        case 'tool-call':
-          hasToolCall = true
-          console.log(`\n [调用: ${part.toolName}(${JSON.stringify(part.input)})]`)
-          // 检测是否需要熔断或者警告（必须在 recordCall 之前跑，阈值语义才是"第 N 次重复时触发"）
-          const detection = detect(part.toolName, part.input)
-          recordCall(part.toolName, part.input)  // 无条件记录，保证警告档能升级到熔断档
-          if(detection.stuck) {  // 至少到了危险警告阶段
-            console.log(` ${detection.message}`)
-            if(detection.level === 'critical') {  // 直接熔断
-              shouldBreak = true
-            }else {
-              // 警告阈值：先暂存，等本步消息写回后再注入（不能当场 push，否则会排在本次 tool-call 之前）
-              pendingWarnings.push(detection.message)
-            }
+    // 步骤重试：应该包裹 streamText, 和 result的处理
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        const result = streamText({
+          model,
+          system,
+          tools,
+          messages,
+          maxRetries: 0,   // 不重试
+          onError: () => { }
+          // 不配置 stopWhen, 就只会跑一次
+        })
+
+        for await (const part of result.fullStream) {
+          // fullStream 是ai库生成的实时消费流：里面装的是模型的输出，并且当工具调用完毕后ai库会自动的将结果推入这个流，streamText 那边边推，这边边收，不是遍历已完成的结果
+          // console.log(part)
+          switch (part.type) {
+            case 'text-delta':
+              process.stdout.write(part.text)
+              fullText += part.text
+              break;
+            case 'tool-call':
+              hasToolCall = true
+              console.log(`\n [调用: ${part.toolName}(${JSON.stringify(part.input)})]`)
+              // 检测是否需要熔断或者警告（必须在 recordCall 之前跑，阈值语义才是"第 N 次重复时触发"）
+              const detection = detect(part.toolName, part.input)
+              recordCall(part.toolName, part.input)  // 无条件记录，保证警告档能升级到熔断档
+              if (detection.stuck) {  // 至少到了危险警告阶段
+                console.log(` ${detection.message}`)
+                if (detection.level === 'critical') {  // 直接熔断
+                  shouldBreak = true
+                } else {
+                  // 警告阈值：先暂存，等本步消息写回后再注入（不能当场 push，否则会排在本次 tool-call 之前）
+                  pendingWarnings.push(detection.message)
+                }
+              }
+              break;
+            case 'tool-result':
+              console.log(`\n [结果: ${JSON.stringify(part.output)}]`)
+              recordResult(part.toolName, part.input, part.output)  // part 自带 toolName/input，直接回填结果指纹
+              break;
           }
-          break;
-        case 'tool-result':
-          console.log(`\n [结果: ${JSON.stringify(part.output)}]`)
-          recordResult(part.toolName, part.input, part.output)  // part 自带 toolName/input，直接回填结果指纹
-          break;
+        }
+
+        stepResponse = await result.response   // 流关闭后取本步的完整消息（含 assistant 的 tool-call 和工具的 tool-result），追加进 messages 供下一轮使用
+        break
+      } catch (error) {
+        if (attempt > MAX_RETRIES || !isRetryAble(error as Error)) throw error
+        const delay = calculateDelay(attempt)
+        console.log(` [重试 第 ${attempt}/${MAX_RETRIES} 次，${delay}ms 后重试]`)  // 计算重试延迟，单位毫秒
+        await sleep(delay)
+        hasToolCall = false
+        fullText = ''
+        shouldBreak = false
+        pendingWarnings = []
       }
     }
 
@@ -74,9 +96,7 @@ export async function agentLoop(
       break
     }
 
-    const stepMessages = await result.response  // 流关闭后取本步的完整消息（含 assistant 的 tool-call 和工具的 tool-result），追加进 messages 供下一轮使用
-    messages.push(...stepMessages.messages)
-
+    messages.push(...stepResponse!.messages)
     // 警告在流结束后注入：排在本次 assistant tool-call / tool-result 之后，模型看到的时序才是"先调用、后被警告"
     if (pendingWarnings.length > 0) {
       messages.push({
@@ -87,7 +107,7 @@ export async function agentLoop(
 
     // 退出条件
     if (!hasToolCall) {
-      if(fullText) {
+      if (fullText) {
         console.log()
       }
       break
