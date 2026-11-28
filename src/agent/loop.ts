@@ -1,5 +1,5 @@
 import { streamText, type ModelMessage } from 'ai'
-import { detect, resetHistory, recordResult, recordCall } from './loop-detection'
+import { detect, resetHistory, recordResult, recordCall, markHistory, rollbackHistory } from './loop-detection'
 import { isRetryAble, calculateDelay, sleep } from './retry'
 
 const MAX_STEPS = 10   // 最大循环次数
@@ -29,11 +29,13 @@ export async function agentLoop(
     let hasToolCall = false    // 当前这轮有没有工具调用
     let fullText = ''          // 当前这轮模型的输出文本
     let shouldBreak = false    // 是否需要熔断
-    let stepResponse: Awaited<ReturnType<typeof streamText>['response']>
+    let stepResponse: Awaited<ReturnType<typeof streamText>['response']> | undefined  // 成功的 attempt 才会有值
     let pendingWarnings: string[] = []  // 暂存警告消息，流结束后再注入，保证时序正确
 
     // 步骤重试：应该包裹 streamText, 和 result的处理
+    let lastError: unknown
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      const historyMark = markHistory()  // attempt 开始前的历史快照，失败时回滚
       try {
         const result = streamText({
           model,
@@ -79,7 +81,9 @@ export async function agentLoop(
         stepResponse = await result.response   // 流关闭后取本步的完整消息（含 assistant 的 tool-call 和工具的 tool-result），追加进 messages 供下一轮使用
         break
       } catch (error) {
-        if (attempt > MAX_RETRIES || !isRetryAble(error as Error)) throw error
+        lastError = error
+        if (!isRetryAble(error)) throw error  // 不可重试的错误直接抛出
+        rollbackHistory(historyMark)  // 回滚失败 attempt 已记录的工具调用，避免污染重复检测
         const delay = calculateDelay(attempt)
         console.log(` [重试 第 ${attempt}/${MAX_RETRIES} 次，${delay}ms 后重试]`)  // 计算重试延迟，单位毫秒
         await sleep(delay)
@@ -90,13 +94,16 @@ export async function agentLoop(
       }
     }
 
+    // 重试耗尽仍失败：for 条件退出不会 rethrow，这里兜底抛出，避免在 stepResponse 上崩溃
+    if (!stepResponse) throw lastError
+
     // 判断是否需要熔断
     if (shouldBreak) {
       console.log('\n [死循环检测触发，Agent已停止]')
       break
     }
 
-    messages.push(...stepResponse!.messages)
+    messages.push(...stepResponse.messages)
     // 警告在流结束后注入：排在本次 assistant tool-call / tool-result 之后，模型看到的时序才是"先调用、后被警告"
     if (pendingWarnings.length > 0) {
       messages.push({

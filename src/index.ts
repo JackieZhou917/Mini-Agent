@@ -16,7 +16,7 @@ const rl = createInterface({  // 创建 readline 接口，用于从命令行读�
 })
 
 const qwen = createOpenAI({   // 创建 OpenAI 模型qwen，用于生成文本
-  baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  baseURL: 'https://dashscope.aliyuncss.com/compatible-mode/v1',
   apiKey: process.env.DASHSCOPE_API_KEY as any,
 })
 

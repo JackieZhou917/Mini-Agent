@@ -74,6 +74,15 @@ export function resetHistory(): void {
   history.length = 0;
 }
 
+// 重试回滚：attempt 开始前 mark，失败时截断回 mark，防止失败 attempt 的记录污染重复检测
+export function markHistory(): number {
+  return history.length;
+}
+
+export function rollbackHistory(mark: number): void {
+  if (mark < history.length) history.length = mark;
+}
+
 // 检测器
 function getNoProgressStreak(toolName: string, argsHash: string): number {
   let streak = 0;
