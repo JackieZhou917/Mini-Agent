@@ -31,6 +31,7 @@ export async function agentLoop(
     let shouldBreak = false    // 是否需要熔断
     let stepResponse: Awaited<ReturnType<typeof streamText>['response']> | undefined  // 成功的 attempt 才会有值
     let pendingWarnings: string[] = []  // 暂存警告消息，流结束后再注入，保证时序正确
+    let stepUsage: Awaited<ReturnType<typeof streamText>['usage']> | undefined  // 成功的 attempt 才会有值
 
     // 步骤重试：应该包裹 streamText, 和 result的处理
     let lastError: unknown
@@ -79,6 +80,7 @@ export async function agentLoop(
         }
 
         stepResponse = await result.response   // 流关闭后取本步的完整消息（含 assistant 的 tool-call 和工具的 tool-result），追加进 messages 供下一轮使用
+        stepUsage = await result.usage   // 流关闭后取本步的Token用量
         break
       } catch (error) {
         lastError = error
@@ -110,6 +112,19 @@ export async function agentLoop(
         role: 'user' as const,
         content: `[系统提醒] ${pendingWarnings.join('；')}，请换个思路解决问题，不要重复调用同一个工具`,
       })
+    }
+
+    // Token预算追踪：记录当前这轮的Token用量 (输入 + 输出 的Token计算已经在 streamText 中做了)
+    const inputTokens = typeof stepUsage?.inputTokens === 'number' ? stepUsage.inputTokens : ((stepUsage?.inputTokens as any)?.total || 0)
+    const outputTokens = typeof stepUsage?.outputTokens === 'number' ? stepUsage.outputTokens : ((stepUsage?.outputTokens as any)?.total || 0)
+    budget.used += inputTokens + outputTokens
+    const pct = Math.round((budget.used / budget.limit) * 100)
+    console.log(` [Token预算已使用: ${budget.used}/${budget.limit}，${pct}%]`)
+
+    // 检查是否超过预算
+    if (budget.used > budget.limit) {
+      console.log('\n [Token预算耗尽，Agent已强制停止]')
+      break
     }
 
     // 退出条件
