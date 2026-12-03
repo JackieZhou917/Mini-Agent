@@ -1,15 +1,23 @@
 import 'dotenv/config'
 import { generateText, streamText, type ModelMessage, stepCountIs } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
-import { createMockModel } from './mock-model.js'
+import { createMockModel } from './mock-model'
 import { createInterface } from 'readline'
-import { weatherTool } from './tools/utility-tools.js'
-import { agentLoop, type BudgetState } from './agent/loop.js'
+import { toolRegistry } from './tools/tool-registry'
+import './tools/tools'    // 副作用导入：触发工具注册
+import { agentLoop, type BudgetState } from './agent/loop'
 
 const messages: ModelMessage[] = []
-const tools = {
-  get_weather: weatherTool,
+
+console.log(`已注册 ${toolRegistry.getAll().length} 个工具`)
+for (const tool of toolRegistry.getAll()) {
+  const flags = [
+    tool.isConcurrencySafe ? '可并发' : '串行',
+    tool.isReadOnly ? '只读' : '读写',
+  ].join(', ')
+  console.log(` -- ${tool.name}: ${flags}`)
 }
+
 const rl = createInterface({  // 创建 readline 接口，用于从命令行读取用户输入
   input: process.stdin,
   output: process.stdout,
@@ -78,7 +86,11 @@ const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('qwen-plus-latest') : cr
 
 const budget: BudgetState = {used: 0, limit: 100000}  // token预算
 
-const system = '你是 Super Agent，一个有工具调用能力的AI助手。需要时主动使用工具获取信息，不要编造数据。'
+const SYSTEM = `你是 Super Agent，一个有工具调用能力的 AI 助手。
+你有以下工具可用：read_file, write_file, list_directory。
+需要查询信息或操作文件时，主动使用工具，不要编造数据。
+可以同时调用多个互不冲突的工具来提高效率。
+回答要简洁直接。`;
 
 function ask() {
   rl.question('\nYou: ', async(input) => {
@@ -90,7 +102,7 @@ function ask() {
     }
 
     messages.push({role: 'user', content: trimmed})
-    await agentLoop(model, tools, messages, system, budget)
+    await agentLoop(model, toolRegistry, messages, SYSTEM, budget)
     ask()
   })
   
