@@ -108,5 +108,4 @@ function ask() {
   
 }
 console.log('Mini Agent V0.3 is running - Agent-Loop (type "exit" to exit)')
-console.log('试试输入："测试死循环"')
 ask()
