@@ -1,111 +1,92 @@
 import 'dotenv/config'
-import { generateText, streamText, type ModelMessage, stepCountIs } from 'ai'
+import { type ModelMessage } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createMockModel } from './mock-model'
 import { createInterface } from 'readline'
 import { toolRegistry } from './tools/tool-registry'
 import './tools/tools'    // 副作用导入：触发工具注册
 import { agentLoop, type BudgetState } from './agent/loop'
-
-const messages: ModelMessage[] = []
-
-console.log(`已注册 ${toolRegistry.getAll().length} 个工具`)
-for (const tool of toolRegistry.getAll()) {
-  const flags = [
-    tool.isConcurrencySafe ? '可并发' : '串行',
-    tool.isReadOnly ? '只读' : '读写',
-  ].join(', ')
-  console.log(` -- ${tool.name}: ${flags}`)
-}
-
-const rl = createInterface({  // 创建 readline 接口，用于从命令行读取用户输入
-  input: process.stdin,
-  output: process.stdout,
-})
+import { MCPClient } from './tools/mcp-client'
 
 const qwen = createOpenAI({   // 创建 OpenAI 模型qwen，用于生成文本
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
   apiKey: process.env.DASHSCOPE_API_KEY as any,
 })
-
-const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('qwen-plus-latest') : createMockModel()
-
-// async function main() {
-//   const result = streamText({
-//     model: model as any,
-//     prompt: '用一句话介绍你自己',
-//   })
-  
-//   for await (const chunk of result.textStream) {
-//     process.stdout.write(chunk)
-//   }
-// }
-// main()
+const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('deepseek-v4.1-flash') : createMockModel()
 
 
-// function ask() {
-//   rl.question('\nYou: ', async(input) => {
-//     const trimmed = input.trim()
-//     if (!trimmed || trimmed === 'exit') {
-//       console.log('Bye! 你好！')
-//       rl.close()
-//       return
-//     }
+// 注册MCP服务中的工具
+async function connectMCP() {
+  const githubToken = process.env.GITHUB_PERSONAL_ACCESS_TOKEN;
 
-//     messages.push({role: 'user', content: trimmed})
-//     const result = streamText({
-//       model: model as any,
-//       system: '你是 Super Agent，一个有工具调用能力的AI助手。需要时主动使用工具获取信息，不要编造数据。',
-//       tools,
-//       messages,
-//       stopWhen: stepCountIs(5),
-//     })
+  let canSpawn = true;
+  try {
+    const { execSync } = await import('node:child_process');
+    execSync('echo test', { stdio: 'ignore' });
+  } catch {
+    canSpawn = false;
+  }
 
-//     process.stdout.write('Assistant: ')
-//     let fullResponse = ''
-//     for await (const part of result.fullStream) {
-//       switch (part.type) {
-//         case 'text-delta':
-//           process.stdout.write(part.text)
-//           fullResponse += part.text
-//           break;
-//         case 'tool-call':
-//           console.log(`\n [调用工具] ${part.toolName}(${JSON.stringify(part.input)})`)
-//           break;
-//         case 'tool-result':
-//           console.log(`\n [工具返回] ${JSON.stringify(part.output)}`)
-//           break;
-//       }
-//     } 
-//     console.log()    // 换行
-
-//     messages.push({role: 'assistant', content: fullResponse})
-//     ask()
-//   })
-// }
-
-const budget: BudgetState = {used: 0, limit: 100000}  // token预算
-
-const SYSTEM = `你是 Super Agent，一个有工具调用能力的 AI 助手。
-你有以下工具可用：read_file, write_file, list_directory, edit_fileTool, globTool, grepTool, bashTool。
-需要查询信息或操作文件时，主动使用工具，不要编造数据。
-可以同时调用多个互不冲突的工具来提高效率。
-回答要简洁直接。`;
-
-function ask() {
-  rl.question('\nYou: ', async(input) => {
-    const trimmed = input.trim()
-    if (!trimmed || trimmed === 'exit') {
-      console.log('Bye!')
-      rl.close()
-      return
+  if (githubToken && canSpawn) {
+    console.log('\n连接 GitHub MCP Server...');
+    try {
+      const client = new MCPClient(
+        'pnpm', ['dlx', '@modelcontextprotocol/server-github'],
+        { GITHUB_PERSONAL_ACCESS_TOKEN: githubToken },
+      );
+      const tools = await toolRegistry.registerMCPServer('github', client);
+      console.log(`  已注册 ${tools.length} 个 MCP 工具`);
+      return;
+    } catch (err) {
+      console.log(`  MCP 连接失败: ${err instanceof Error ? err.message : err}`);
     }
+  }
 
-    messages.push({role: 'user', content: trimmed})
-    await agentLoop(model, toolRegistry, messages, SYSTEM, budget)
-    ask()
-  })
-  
+  if (!githubToken) {
+    console.log('\n未配置 GITHUB_PERSONAL_ACCESS_TOKEN，无法连接 GitHub MCP Server。');
+  }
 }
-console.log('Mini Agent V0.3 is running - Agent-Loop (type "exit" to exit)')
-ask()
+
+async function main() {
+  await connectMCP()
+  console.log(`已注册 ${toolRegistry.getAll().length} 个工具`)
+  for (const tool of toolRegistry.getAll()) {
+    const flags = [
+      tool.isConcurrencySafe ? '可并发' : '串行',
+      tool.isReadOnly ? '只读' : '读写',
+    ].join(', ')
+    console.log(` -- ${tool.name}: ${flags}`)
+  }
+
+  const messages: ModelMessage[] = []
+  const rl = createInterface({  // 创建 readline 接口，用于从命令行读取用户输入
+    input: process.stdin,
+    output: process.stdout,
+  })
+  const budget: BudgetState = { used: 0, limit: 100000 }  // token预算
+
+  const SYSTEM = `你是 Super Agent，一个有工具调用能力的 AI 助手。
+    你有内置工具和 MCP 工具可用。MCP 工具以 mcp__ 开头，如 mcp__github__list_issues。
+    需要查询 GitHub 信息时，使用 mcp__github__ 前缀的工具。
+    需要操作本地文件时，使用内置工具。
+    回答要简洁直接。`;
+
+  function ask() {
+    rl.question('\nYou: ', async (input) => {
+      const trimmed = input.trim()
+      if (!trimmed || trimmed === 'exit') {
+        console.log('Bye!')
+        rl.close()
+        return
+      }
+
+      messages.push({ role: 'user', content: trimmed })
+      await agentLoop(model, toolRegistry, messages, SYSTEM, budget)
+      ask()
+    })
+  }
+  console.log('Mini Agent V0.5 is running - Agent-Loop (type "exit" to exit)')
+  ask()
+}
+
+main().catch(console.error)

@@ -85,3 +85,10 @@
  - 双引擎实现：通过环境变量自由选择
 
  # Agent 接入MCP
+  1. 接入 GitHub MCP 服务器
+   - MCP的通信协议 JSON-RPC 2.0, 传输方式支持 stdio 和 Streamalbe HTTP。我们启用 stdio 本地进程，通过标准输入输出来收发消息
+   - 我们的Agent (client) 启动一个对接 MCP Server 的进程，再通过 stdio 进程之间的标准输入发JSON消息给github mcp-server。github mcp-server 会向我们的进程中返回 JSON 消息，我们通过 stdout 进程之间的标准输出读取这些消息
+   1. 握手  -->  Client (Agent) 发 initialize method 给 Server, Server 会返回一个 JSON-RPC 2.0 的response, 回复它支持的能力
+   2. 发现工具  -->  Client (Agent) 发 tools/list method 给 server，server 会返回所有的工具名称、描述、参数 schema 等信息
+   3. 调用工具 -->  模型决定调用某个 MCP 工具，Client (Agent) 发 tools/call method 给 server，server 会执行该工具，返回工具的执行结果
+

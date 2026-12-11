@@ -4,7 +4,7 @@ import { join, resolve, relative, extname } from 'node:path'
 import { toolRegistry, type ToolDefinition } from './tool-registry'
 import fg from 'fast-glob'
 import { createServer, type Server} from 'node:http'
-import { pickSearchTool } from './search-tool'
+import { pickSearchTool, webFetchTool } from './search-tool'
 
 export const readFileTool: ToolDefinition = {
   name: 'read_file',
@@ -396,6 +396,7 @@ export const allTools: ToolDefinition[] = [
   fetchUrlTool,
   startPreviewTool,
   pickSearchTool(),
+  webFetchTool,
 ];
 
 toolRegistry.register(...allTools)

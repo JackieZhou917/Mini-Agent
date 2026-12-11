@@ -1,6 +1,6 @@
 {
   "name": "mini-agent",
-  "version": "1.0.0",
+  "version": "0.5.0",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -26,8 +26,11 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.122",
+    "@modelcontextprotocol/server-github": "^2025.4.8",
+    "@types/turndown": "^5.0.6",
     "ai": "^7.0.179",
     "dotenv": "^18.0.10",
-    "fast-glob": "^3.3.3"
+    "fast-glob": "^3.3.3",
+    "turndown": "^7.2.5"
   }
 }
