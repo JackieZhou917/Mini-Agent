@@ -92,3 +92,13 @@
    2. 发现工具  -->  Client (Agent) 发 tools/list method 给 server，server 会返回所有的工具名称、描述、参数 schema 等信息
    3. 调用工具 -->  模型决定调用某个 MCP 工具，Client (Agent) 发 tools/call method 给 server，server 会执行该工具，返回工具的执行结果
 
+# ToolSearch 延迟加载
+ - 把不常用的工具藏起来，模型需要的时候才按需搜索，按需发现。将Prompt中的工具数量从几十个减少到几个，同时又不损失Agent的执行力。
+
+   - 工具分类：
+    1. 核心工具：几乎每次都用得到的工具，Read、Write、Edit、Bash、Glob、Grep
+    2. 低频工具：偶尔需要的，比如：直接打上标记 shouldDefer: true, 比如 WebSearch, NotionSearch, 所有MCP接入的工具
+     - claudeCode细节：工具被标记为 shouldDefer: true，但这个延迟工具的 Schema(工具描述、参数等) 如果没有超过上下文窗口的 10%，那依然不延迟加载，直接传入上下文窗口。
+     - 打造一个元工具：tool_search
+       用户输入 --> Agent --> LLM -->  LLM 发现上下文中已有工具无法解决问题 Agent就调用 tool_search 工具 --> 找到了需要的工具就执行 --> 执行结果返回给LLM --> LLM 继续生成回复
+     - 核心工具全量携带进Prompt，延迟工具也要将自己的 名字和能搜到它的关键词携带进 Prompt

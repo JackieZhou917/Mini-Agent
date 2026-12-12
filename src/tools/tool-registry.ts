@@ -10,6 +10,8 @@ export interface ToolDefinition {
   isConcurrencySafe?: boolean        // 能否并发执行
   isReadOnly?: boolean                // 是否只读
   maxResultChars?: number             // 最大结果字符数
+  shouldDefer?: boolean              // 是否需要延迟加载
+  searchHint?: string              // 搜索提示
 }
 
 const DEFAULT_MAX_RESULT_CHARS = 3000    // 工具执行允许的最大输出字符数
@@ -24,6 +26,10 @@ export class ToolRegistry {
   private concurrentCount = 0   // 当前共享锁的持有数
   private waitQueue: Array<() => void> = []  // 等待队列，用来阻塞等待中的 resolve 函数
 
+  // 已被搜到的延迟工具
+  private discoveredTools = new Set<string>()  // 已被搜到的延迟工具列表, 避免重复搜
+
+
   register(...tools: ToolDefinition[]): void {   // 将来在任何地方定义的工具，都直接通过register方法注册，存入tools中
     for (const tool of tools) {
       this.tools.set(tool.name, tool)
@@ -33,10 +39,10 @@ export class ToolRegistry {
   async registerMCPServer(serverName: string, client: MCPClient): Promise<string[]> {   // 注册 MCP 服务中的工具
     await client.connect()  // 连接 MCP 服务器
     this.mcpClients.push(client)  // 存储 MCP 服务器连接
- 
+
     const tools = await client.listTools()  // 获取 MCP 服务器中的工具列表
     const registered: string[] = []
-    
+
     for (const tool of tools) {
       const prefixedName = `mcp__${serverName}__${tool.name}`
       if (this.tools.has(prefixedName)) continue
@@ -55,7 +61,7 @@ export class ToolRegistry {
           return toolClient.callTool(originalName, input)
         },
       })
-      registered.push(prefixedName)  
+      registered.push(prefixedName)
     }
     return registered
   }
@@ -116,23 +122,24 @@ export class ToolRegistry {
 
   toAISDKFormat(): Record<string, any> {
     const result: Record<string, any> = {};
-    for (const [name, tool] of this.tools) {
+    const acctiveTools = this.getActiveTools()
+    for (const tool of acctiveTools) {
       const maxChars = tool.maxResultChars;
       const executeFn = tool.execute;
       const isSafe = tool.isConcurrencySafe === true;
       const registry = this;
 
-      result[name] = {
+      result[tool.name] = {
         description: tool.description,
         inputSchema: jsonSchema(tool.parameters as any),
         execute: async (input: any) => {
           // 在真正执行前，先按 isConcurrencySafe 来获取锁
           if (isSafe) {
             await registry.acquireConcurrent()
-            console.log(`[并发] ${name} 获取共享锁`)
+            console.log(`[并发] ${tool.name} 获取共享锁`)
           } else {
             await registry.acquireExclusive()
-            console.log(`[串行] ${name} 获取独占锁，等待其他工具完成`)
+            console.log(`[串行] ${tool.name} 获取独占锁，等待其他工具完成`)
           }
 
           try {
@@ -151,6 +158,49 @@ export class ToolRegistry {
       };
     }
     return result;
+  }
+
+  // 搜索工具
+  searchTools(query: string): ToolDefinition[] {
+    const q = query.trim()
+    const results: ToolDefinition[] = []
+    // 去 Map 对象中搜索哪个值 (对象) 拥有 searchHint 属性，且 searchHint 包含 q 字段
+    const names = q.includes(',') ? q.split(',').map(n => n.trim()).filter(Boolean) : [q]
+    for (const name of names) {
+      const tool = this.tools.get(name)
+      if (tool && tool.name !== 'tool_search') {
+        results.push(tool)
+        // 记录被搜到的延迟工具
+        this.discoveredTools.add(tool.name)
+      }
+    }
+    return results
+  }
+
+  // 可以被添加进 prompt 中的工具
+  getActiveTools(): ToolDefinition[] {
+    return this.getAll().filter(tool => {
+      if (tool.shouldDefer && !this.discoveredTools.has(tool.name)) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  // 生成延迟工具的名字列表
+  getDeferredToolSummary(): string {
+    const deferred = this.getAll().filter(tool => {
+      return tool.shouldDefer && !this.discoveredTools.has(tool.name);
+    });
+
+    if (deferred.length === 0) return '';
+
+    const lines = deferred.map(t => {
+      const hint = t.searchHint ? ` — ${t.searchHint}` : '';
+      return `  - ${t.name}${hint}`;
+    });
+
+    return `\n以下工具可用，但需要先通过 tool_search 搜索获取完整定义：\n${lines.join('\n')}`;
   }
 }
 
