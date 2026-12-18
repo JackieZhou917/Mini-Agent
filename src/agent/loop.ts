@@ -1,10 +1,11 @@
 import { streamText, type ModelMessage } from 'ai'
 import { detect, resetHistory, recordResult, recordCall, markHistory, rollbackHistory } from './loop-detection'
 import { isRetryAble, calculateDelay, sleep } from './retry'
-import { ToolRegistry } from '../tools/tool-registry'
+import { ToolRegistry } from '../tools/registry'
 
 const MAX_STEPS = 10   // 最大循环次数
 const MAX_RETRIES = 3   // 最大重试次数
+const TOKEN_BUDGET = 100000  // token预算
 
 export interface BudgetState {
   used: number
@@ -16,9 +17,9 @@ export async function agentLoop(
   tools: ToolRegistry,
   messages: ModelMessage[],
   system: string,
-  budget: BudgetState,
 ) {
   let step = 0
+  let totalTokens = 0
 
   resetHistory()  // 重置工具执行的历史记录
 
@@ -118,12 +119,12 @@ export async function agentLoop(
     // Token预算追踪：记录当前这轮的Token用量 (输入 + 输出 的Token计算已经在 streamText 中做了)
     const inputTokens = typeof stepUsage?.inputTokens === 'number' ? stepUsage.inputTokens : ((stepUsage?.inputTokens as any)?.total || 0)
     const outputTokens = typeof stepUsage?.outputTokens === 'number' ? stepUsage.outputTokens : ((stepUsage?.outputTokens as any)?.total || 0)
-    budget.used += inputTokens + outputTokens
-    const pct = Math.round((budget.used / budget.limit) * 100)
-    console.log(` [Token预算已使用: ${budget.used}/${budget.limit}，${pct}%]`)
+    totalTokens += inputTokens + outputTokens
+    const pct = Math.round((totalTokens / TOKEN_BUDGET) * 100)
+    console.log(` [Token预算已使用: ${totalTokens}/${TOKEN_BUDGET}，${pct}%]`)
 
     // 检查是否超过预算
-    if (budget.used > budget.limit) {
+    if (totalTokens > TOKEN_BUDGET) {
       console.log('\n [Token预算耗尽，Agent已强制停止]')
       break
     }
@@ -144,5 +145,4 @@ export async function agentLoop(
     console.log('循环次数超过最大限制，循环结束')
   }
 
-  // console.log(messages[messages.length - 1].content)
 }
