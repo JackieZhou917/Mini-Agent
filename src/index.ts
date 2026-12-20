@@ -8,6 +8,7 @@ import './tools'    // 副作用导入：触发工具注册
 import { agentLoop, type BudgetState } from './agent/loop'
 import { MCPClient } from './tools/mcp-client'
 import { SessionStore } from './session/store'
+import { PromptBuilder, coreRules, toolGuide, deferredTools, sessionContext, type PromptContext } from './context/prompt-builder'
 
 
 const qwen = createOpenAI({   // 创建 OpenAI 模型qwen，用于生成文本
@@ -49,7 +50,7 @@ async function connectMCP() {
   }
 
   if (githubToken && canSpawn) {
-    console.log('\n连接 GitHub MCP Server...');
+    // console.log('\n连接 GitHub MCP Server...');
     try {
       const client = new MCPClient(
         'pnpm', ['dlx', '@modelcontextprotocol/server-github'],
@@ -99,10 +100,22 @@ async function main() {
     output: process.stdout,
   })
 
-  const SYSTEM = `你是 Super Agent，一个有工具调用能力的 AI 助手。
-你有内置工具和 MCP 工具可用。
-如果你需要的工具不在当前列表中，使用 tool_search 工具搜索可用工具。
-回答要简洁直接。`;
+
+  // 通过 Prompt Pipe 组装 system prompt
+  const promptBuilder = new PromptBuilder()
+    .pipe('coreRules', coreRules())
+    .pipe('toolGuide', toolGuide())
+    .pipe('deferredTools', deferredTools())
+    .pipe('sessionContext', sessionContext())
+  
+  const promptContext: PromptContext = {
+    toolCount: toolRegistry.getActiveTools().length,
+    deferredToolSummary: toolRegistry.getDeferredToolSummary(),
+    sessionMessageCount: messages.length,
+    sessionId,
+  }
+  
+  const SYSTEM = promptBuilder.build(promptContext)
 
   function ask() {
     rl.question('\nYou: ', async (input) => {

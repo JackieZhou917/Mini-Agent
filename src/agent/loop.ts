@@ -42,7 +42,7 @@ export async function agentLoop(
       try {
         const result = streamText({
           model,
-          system: system + tools.getDeferredToolSummary(),   // 每次请求实时生成延迟工具清单，与 toAISDKFormat 同步，避免启动时快照过期
+          system,   
           tools: tools.toAISDKFormat(),
           messages,
           maxRetries: 0,   // 不重试
