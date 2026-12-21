@@ -9,8 +9,9 @@ import { agentLoop, type BudgetState } from './agent/loop'
 import { MCPClient } from './tools/mcp-client'
 import { SessionStore } from './session/store'
 import { PromptBuilder, coreRules, toolGuide, deferredTools, sessionContext, type PromptContext } from './context/prompt-builder'
+import { microcompact, summarize, estimateTokens } from './context/compressor'
 
-
+// 定义模型
 const qwen = createOpenAI({   // 创建 OpenAI 模型qwen，用于生成文本
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
   apiKey: process.env.DASHSCOPE_API_KEY as any,
@@ -116,6 +117,26 @@ async function main() {
   }
   
   const SYSTEM = promptBuilder.build(promptContext)
+
+  const beforeMCToken = estimateTokens(messages)
+  console.log(`[\n压缩前] ${messages.length} 条消息，${beforeMCToken} 个token`)
+  // 启动时压缩
+  const mc = microcompact(messages)
+  messages = mc.messages
+  const afterMCToken = estimateTokens(messages)
+  console.log(`[Layer 1: Microcompact] 清理了 ${mc.cleared} 条工具调用结果，~ ${afterMCToken} 个token`);
+  
+  let summary = ''
+  const compResult = await summarize(model, messages, summary)
+  messages = compResult.messages
+  summary = compResult.summary
+  const afterSummaryToken = estimateTokens(messages)
+  if (compResult.compressedCount > 0) {
+    console.log(`[Layer 2: Summarize] 压缩了 ${compResult.compressedCount} 条消息，~ ${afterSummaryToken} 个token`);
+    console.log(`[摘要预览] ${summary.slice(0, 150)}...`);
+  } else {
+    console.log('[Layer 2: Summarize] 未触发摘要压缩');
+   }
 
   function ask() {
     rl.question('\nYou: ', async (input) => {
