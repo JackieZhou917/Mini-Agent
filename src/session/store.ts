@@ -45,18 +45,21 @@ export class SessionStore {
   }
 
   // 从会话文件加载消息
-  load(): ModelMessage[] {
+  load(timestamps: Map<number, number>): ModelMessage[] {
     if (!existsSync(this.filePath)) return []
     const content = readFileSync(this.filePath, 'utf-8').trim()
     if (!content) return []
 
     const messages: ModelMessage[] = []
+    let index = 0
     for (const line of content.split('\n')) {
       if (!line.trim()) continue
       try {
         const entry: SessionEntry = JSON.parse(line)
         if (entry.type === 'message') {
           messages.push(entry.message)
+          timestamps.set(index, Date.parse(entry.timestamp))
+          index++
         }
       } catch (error) {
         // skip malformed lines

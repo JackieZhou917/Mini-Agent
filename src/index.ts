@@ -10,6 +10,7 @@ import { MCPClient } from './tools/mcp-client'
 import { SessionStore } from './session/store'
 import { PromptBuilder, coreRules, toolGuide, deferredTools, sessionContext, type PromptContext } from './context/prompt-builder'
 import { microcompact, summarize, estimateTokens } from './context/compressor'
+import { estimateMessagesTokens, applyDefense, TokenTracker} from './context/defense'
 
 // 定义模型
 const qwen = createOpenAI({   // 创建 OpenAI 模型qwen，用于生成文本
@@ -77,10 +78,12 @@ async function main() {
   const isContinue = process.argv.includes('--continue')
   const sessionId = 'default'
   const sessionStore = new SessionStore(sessionId)
+  const timestamps = new Map<number, number>()
+  const tokenTracker = new TokenTracker()  // 用于跟踪 token 用量
 
   let messages: ModelMessage[] = []
   if (isContinue && sessionStore.exists()) {
-    messages = sessionStore.load()
+    messages = sessionStore.load(timestamps)  // 加载会话消息并记录时间戳
     console.log(`[Session] 恢复会话，共 ${messages.length} 条消息`)
   } else {
     console.log(`[Session] 新会话`)
@@ -118,25 +121,39 @@ async function main() {
   
   const SYSTEM = promptBuilder.build(promptContext)
 
-  const beforeMCToken = estimateTokens(messages)
-  console.log(`[\n压缩前] ${messages.length} 条消息，${beforeMCToken} 个token`)
-  // 启动时压缩
-  const mc = microcompact(messages)
-  messages = mc.messages
-  const afterMCToken = estimateTokens(messages)
-  console.log(`[Layer 1: Microcompact] 清理了 ${mc.cleared} 条工具调用结果，~ ${afterMCToken} 个token`);
+  // 压缩的三层防御
+  const beforeTokens = estimateMessagesTokens(messages)
+  console.log(`\n=== 三层即时防线 ===`);
+  console.log(`[\n防线前] ${messages.length} 条消息, ~ ${beforeTokens} 个 token`);
   
-  let summary = ''
-  const compResult = await summarize(model, messages, summary)
-  messages = compResult.messages
-  summary = compResult.summary
-  const afterSummaryToken = estimateTokens(messages)
-  if (compResult.compressedCount > 0) {
-    console.log(`[Layer 2: Summarize] 压缩了 ${compResult.compressedCount} 条消息，~ ${afterSummaryToken} 个token`);
-    console.log(`[摘要预览] ${summary.slice(0, 150)}...`);
-  } else {
-    console.log('[Layer 2: Summarize] 未触发摘要压缩');
-   }
+  const defense = applyDefense(messages, timestamps)
+  tokenTracker.replaceMessages(messages, defense.messages)
+  messages = defense.messages  // 被压缩后的消息
+  console.log(`[Layer 2: 截断] ${defense.truncated} 个超长结果被截断`);
+  console.log(`[Layer 3: TTL] ${defense.softPruned} 个软修剪, ${defense.hardPruned} 个硬修剪`);
+  console.log(`[防线后] ${messages.length} 条消息, ~${defense.tokenEstimate} tokens （节省了${beforeTokens - defense.tokenEstimate}）`);
+  
+
+  // // 启动时压缩
+  // const beforeMCToken = estimateTokens(messages)
+  // console.log(`[\n压缩前] ${messages.length} 条消息，${beforeMCToken} 个token`)
+  // const mc = microcompact(messages)
+  // messages = mc.messages
+  // const afterMCToken = estimateTokens(messages)
+  // console.log(`[Layer 1: Microcompact] 清理了 ${mc.cleared} 条工具调用结果，~ ${afterMCToken} 个token`);
+  
+  // let summary = ''
+  // const compResult = await summarize(model, messages, summary)
+  // messages = compResult.messages
+  // summary = compResult.summary
+  // const afterSummaryToken = estimateTokens(messages)
+  // if (compResult.compressedCount > 0) {
+  //   console.log(`[Layer 2: Summarize] 压缩了 ${compResult.compressedCount} 条消息，~ ${afterSummaryToken} 个token`);
+  //   console.log(`[摘要预览] ${summary.slice(0, 150)}...`);
+  // } else {
+  //   console.log('[Layer 2: Summarize] 未触发摘要压缩');
+  // }
+
 
   function ask() {
     rl.question('\nYou: ', async (input) => {
