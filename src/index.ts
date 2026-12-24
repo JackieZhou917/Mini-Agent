@@ -84,6 +84,7 @@ async function main() {
   let messages: ModelMessage[] = []
   if (isContinue && sessionStore.exists()) {
     messages = sessionStore.load(timestamps)  // 加载会话消息并记录时间戳
+    tokenTracker.addMessages(messages)  // 更新tokenTracker
     console.log(`[Session] 恢复会话，共 ${messages.length} 条消息`)
   } else {
     console.log(`[Session] 新会话`)
@@ -132,6 +133,7 @@ async function main() {
   console.log(`[Layer 2: 截断] ${defense.truncated} 个超长结果被截断`);
   console.log(`[Layer 3: TTL] ${defense.softPruned} 个软修剪, ${defense.hardPruned} 个硬修剪`);
   console.log(`[防线后] ${messages.length} 条消息, ~${defense.tokenEstimate} tokens （节省了${beforeTokens - defense.tokenEstimate}）`);
+  console.log(`三层防线后是要需要摘要压缩：${tokenTracker.status.needsAction}`)
   
 
   // // 启动时压缩

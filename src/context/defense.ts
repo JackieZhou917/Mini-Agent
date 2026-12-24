@@ -1,7 +1,7 @@
 import type { ModelMessage } from 'ai'
 import { toolResultOutputToText, textToolResultOutput } from './tool-result-output';
 
-// 策略一 ----------------------------------
+// 防线一 ----------------------------------
 export class TokenTracker {
   private lastPreciseCount = 0;   // 上一次API返回的token用量
   private pendingChars = 0;       // 新增消息的字符数
@@ -35,7 +35,7 @@ export class TokenTracker {
     return {
       tokens,
       percent,
-      needsAction: percent >= 75,
+      needsAction: percent >= 75,  // 是否需要触发摘要压缩或紧凑化处理
     }
   }
 
@@ -79,7 +79,7 @@ export function estimateMessagesTokens(messages: ModelMessage[]): number {
 
 
 
-// 策略二 ----------------------------------
+// 防线二 ----------------------------------
 export function truncateToolResults(
   messages: ModelMessage[],
   config = {
@@ -151,7 +151,7 @@ export function truncateToolResults(
 
 
 
-// 策略三 ----------------------------------
+// 防线三 ----------------------------------
 export interface PruneResult {
   messages: ModelMessage[];
   softPruned: number;
