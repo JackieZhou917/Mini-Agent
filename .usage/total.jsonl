@@ -1,0 +1,12 @@
+{"ts":1798118488686,"model":"qwen4-max","cost":0.00434,"inputTokens":1825,"outputTokens":115,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798118823009,"model":"qwen4-max","cost":0.052546,"inputTokens":1940,"outputTokens":8111,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798118841407,"model":"qwen4-max","cost":0.015136,"inputTokens":3566,"outputTokens":1334,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798118847812,"model":"qwen4-max","cost":0.010556,"inputTokens":4756,"outputTokens":174,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798119339400,"model":"qwen4-max","cost":0.013256,"inputTokens":6007,"outputTokens":207,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798119341616,"model":"qwen4-max","cost":0.013474,"inputTokens":6530,"outputTokens":69,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798119377569,"model":"qwen4-max","cost":0.022022,"inputTokens":6613,"outputTokens":1466,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798119380802,"model":"qwen4-max","cost":0.019688,"inputTokens":9415,"outputTokens":143,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798119427545,"model":"qwen4-max","cost":0.019926,"inputTokens":9576,"outputTokens":129,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798119438641,"model":"qwen4-max","cost":0.02538,"inputTokens":10059,"outputTokens":877,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798119538957,"model":"qwen4-max","cost":0.023256,"inputTokens":10950,"outputTokens":226,"cacheReadTokens":0,"cacheWriteTokens":0}
+{"ts":1798119552770,"model":"qwen4-max","cost":0.029832,"inputTokens":13467,"outputTokens":483,"cacheReadTokens":0,"cacheWriteTokens":0}

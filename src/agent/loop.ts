@@ -2,6 +2,7 @@ import { streamText, type ModelMessage } from 'ai'
 import { detect, resetHistory, recordResult, recordCall, markHistory, rollbackHistory } from './loop-detection'
 import { isRetryAble, calculateDelay, sleep } from './retry'
 import { ToolRegistry } from '../tools/registry'
+import { type UsageTracker, normalizeUsage } from '../usage/tracker'
 
 const MAX_STEPS = 10   // 最大循环次数
 const MAX_RETRIES = 3   // 最大重试次数
@@ -17,9 +18,10 @@ export async function agentLoop(
   tools: ToolRegistry,
   messages: ModelMessage[],
   system: string,
+  tracker?: UsageTracker,
 ) {
-  let step = 0
-  let totalTokens = 0
+  let step = 0  // 当前这次对话的步数
+  let totalTokens = 0  // 当前这次对话的总token数
 
   resetHistory()  // 重置工具执行的历史记录
 
@@ -46,7 +48,8 @@ export async function agentLoop(
           tools: tools.toAISDKFormat(),
           messages,
           maxRetries: 0,   // 不重试
-          onError: () => { }
+          onError: () => { },
+          providerOptions: {openai: { parallelCalls: true }}  // 开启并行调用，提高效率
           // 不配置 stopWhen, 就只会跑一次
         })
 
@@ -75,8 +78,10 @@ export async function agentLoop(
               }
               break;
             case 'tool-result':
-              console.log(`\n [结果: ${JSON.stringify(part.output)}]`)
-              recordResult(part.toolName, part.input, part.output)  // part 自带 toolName/input，直接回填结果指纹
+              const output = typeof part.output === 'string' ? part.output : JSON.stringify(part.output)
+              const preview = output.length > 120 ? output.slice(0, 120) + '...' : output
+              console.log(`\n [结果: ${part.toolName}]: ${preview}`)
+              recordResult(part.toolName, part.input, output)  // part 自带 toolName/input，直接回填结果指纹
               break;
           }
         }
@@ -116,13 +121,19 @@ export async function agentLoop(
       })
     }
 
-    // Token预算追踪：记录当前这轮的Token用量 (输入 + 输出 的Token计算已经在 streamText 中做了)
-    const inputTokens = typeof stepUsage?.inputTokens === 'number' ? stepUsage.inputTokens : ((stepUsage?.inputTokens as any)?.total || 0)
-    const outputTokens = typeof stepUsage?.outputTokens === 'number' ? stepUsage.outputTokens : ((stepUsage?.outputTokens as any)?.total || 0)
-    totalTokens += inputTokens + outputTokens
-    const pct = Math.round((totalTokens / TOKEN_BUDGET) * 100)
-    console.log(` [Token预算已使用: ${totalTokens}/${TOKEN_BUDGET}，${pct}%]`)
-
+    // 把 usage 喂给 tracker,tracker 内部会按四类 token 分别累计并计算 cost
+    const norm = normalizeUsage(stepUsage)  // 把从 AI SDK 返回的 usage 对象规范化为四类 token
+    const stepRecord = tracker?.record(model?.modelId || '', norm)
+    totalTokens += norm.inputTokens + norm.outputTokens + norm.cacheReadTokens + norm.cacheWriteTokens
+    // cache 命中时打印简洁的状态
+    if (stepRecord && (stepRecord.cacheReadTokens > 0 || stepRecord.cacheWriteTokens > 0)) {
+      const tag = norm.cacheReadTokens > 0 ? '[cache hit]' : '[cache miss]'
+      const detail = norm.cacheReadTokens > 0 ? `read: ${norm.cacheReadTokens}` : `write: ${norm.cacheWriteTokens}`
+      console.log(` [${tag}] ${detail} tokens  ~  本步骤 $ ${stepRecord.cost.toFixed(5)}`)
+    }
+    if (totalTokens > TOKEN_BUDGET * 0.9){
+      console.log(`\n [Token预算已使用 ${totalTokens} / ${TOKEN_BUDGET}，(${Math.round(totalTokens / TOKEN_BUDGET) * 100}%)]`)
+    }
     // 检查是否超过预算
     if (totalTokens > TOKEN_BUDGET) {
       console.log('\n [Token预算耗尽，Agent已强制停止]')

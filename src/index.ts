@@ -11,13 +11,15 @@ import { SessionStore } from './session/store'
 import { PromptBuilder, coreRules, toolGuide, deferredTools, sessionContext, type PromptContext } from './context/prompt-builder'
 import { microcompact, summarize, estimateTokens } from './context/compressor'
 import { estimateMessagesTokens, applyDefense, TokenTracker} from './context/defense'
+import { UsageTracker } from './usage/tracker'
+
 
 // 定义模型
 const qwen = createOpenAI({   // 创建 OpenAI 模型qwen，用于生成文本
   baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
   apiKey: process.env.DASHSCOPE_API_KEY as any,
 })
-const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('glm-5.4') : createMockModel()
+const model = process.env.DASHSCOPE_API_KEY ? qwen.chat('qwen4-max') : createMockModel()
 
 // 注册 tool_search 元工具
 const toolSearchTool: ToolDefinition = {
@@ -37,7 +39,6 @@ const toolSearchTool: ToolDefinition = {
 
 }
 toolRegistry.register(toolSearchTool)
-
 
 // 注册MCP服务中的工具
 async function connectMCP() {
@@ -70,6 +71,9 @@ async function connectMCP() {
     console.log('\n未配置 GITHUB_PERSONAL_ACCESS_TOKEN，无法连接 GitHub MCP Server。');
   }
 }
+
+// 成本追踪
+const tracker = new UsageTracker('.usage/total.jsonl')
 
 async function main() {
   await connectMCP()  // 连接 MCP Server
@@ -172,7 +176,7 @@ async function main() {
       sessionStore.append(userMSG)
 
       const beforeLen = messages.length
-      await agentLoop(model, toolRegistry, messages, SYSTEM)
+      await agentLoop(model, toolRegistry, messages, SYSTEM, tracker)
 
       // 持久化本轮新增加的消息 (包含Agent Loop中会往messages里面push的消息)
       const newMessages = messages.slice(beforeLen)
